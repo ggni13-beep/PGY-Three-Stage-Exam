@@ -151,10 +151,39 @@ async function startExam(n){
   if(!supabaseClient){alert("請先連線 Supabase，再使用 Google 帳號登入。");return}
   const {data:sessionData,error:sessionError}=await supabaseClient.auth.getSession();
   if(sessionError||!sessionData?.session){alert("請先使用 Google 帳號登入。");return}
-  const {data:attemptData,error:attemptError}=await supabaseClient.functions.invoke("start-attempt",{
-    body:{stage_number:n,trainee_code:learnerProfile.employeeCode,start_date:learnerProfile.pgyStartDate}
-  });
-  if(attemptError){alert("建立考試 Attempt 失敗："+attemptError.message+"\n請確認 start-attempt Edge Function 已部署。");return}
+  // 明確帶上 Supabase API Key 與登入者 access token，避免 Functions Gateway 回傳 403。
+  const projectUrl=document.getElementById("supabaseProjectUrl").value.trim().replace(/\/$/,"");
+  const publishableKey=document.getElementById("supabaseAnonKey").value.trim();
+  const accessToken=sessionData.session.access_token;
+  if(!projectUrl || !publishableKey || !accessToken){
+    alert("Supabase URL、publishable／anon key 或登入 access token 遺失，請重新連線並登入。");
+    return;
+  }
+  let attemptResponse, attemptData;
+  try{
+    attemptResponse=await fetch(projectUrl+"/functions/v1/start-attempt",{
+      method:"POST",
+      headers:{
+        "Content-Type":"application/json",
+        "apikey":publishableKey,
+        "Authorization":"Bearer "+accessToken
+      },
+      body:JSON.stringify({
+        stage_number:n,
+        trainee_code:learnerProfile.employeeCode,
+        start_date:learnerProfile.pgyStartDate
+      })
+    });
+    attemptData=await attemptResponse.json().catch(()=>({error:"Edge Function 回傳非 JSON 內容"}));
+  }catch(networkError){
+    alert("呼叫 start-attempt 失敗："+(networkError?.message||networkError));
+    return;
+  }
+  if(!attemptResponse.ok){
+    const detail=attemptData?.error||attemptData?.message||JSON.stringify(attemptData);
+    alert("建立考試 Attempt 失敗（HTTP "+attemptResponse.status+"）：\n"+detail+"\n\n已明確傳送 apikey 與登入者 access token。若仍為 403，請檢查 Edge Function 內部授權／資料庫查詢，不需再重複 GRANT。");
+    return;
+  }
   if(!attemptData?.attempt_id){alert(attemptData?.error||"伺服器未回傳 attempt_id，暫時無法開始考試。");return}
   currentAttemptId=attemptData.attempt_id;
   activeStage=n;
