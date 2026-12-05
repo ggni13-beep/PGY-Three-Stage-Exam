@@ -54,14 +54,14 @@ table{border-collapse:collapse;width:100%;min-width:780px}th,td{text-align:left;
 <div class="card"><div class="stage">STAGE 03 · M12–M24</div><h2>進階重症與整合判斷</h2><p>ARDS、ECMO、進階呼吸支持及臨床授權前判斷。</p><div class="tags"><span>20 題</span><span>每題 5 分</span><span>滿分 100</span></div><button class="primary" onclick="startExam(3)">進入第三階段</button></div>
 </div>
 <section><div class="notice"><b>題庫與計分</b><br>已載入 60 題題目、答案及教師文件中的解題重點。及格標準暫依文件設定為 80 分（16/20 題）。來源文件仍屬教學候選題庫，正式施測前須完成科內審題核定。</div></section>
-<section><h2>學習歷程摘要</h2><div class="stats"><div class="stat"><strong id="attemptCount">0</strong><small>本瀏覽器作答次數</small></div><div class="stat"><strong id="passedStages">0</strong><small>已通過階段</small></div><div class="stat"><strong id="answeredCount">0</strong><small>累計作答題數</small></div><div class="stat"><strong>不限</strong><small>未通過可重考</small></div></div></section>
+<section><h2>學習歷程摘要</h2><div class="stats"><div class="stat"><strong id="attemptCount">0</strong><small>本裝置作答摘要</small></div><div class="stat"><strong id="passedStages">0</strong><small>已通過階段</small></div><div class="stat"><strong id="answeredCount">0</strong><small>累計作答題數</small></div><div class="stat"><strong>不限</strong><small>未通過可重考</small></div></div></section>
 </div>
 <div id="exam" class="hide examBox">
 <div class="stage" id="stageLabel"></div><h2 id="examTitle"></h2><p class="status" id="examStatus"></p><div id="questionsContainer"></div>
 <div class="examActions"><button class="secondary" onclick="goHome()">返回首頁</button><button class="secondary" onclick="saveDraft()">暫存作答</button><button class="primary" onclick="submitExam()">提交本階段</button></div><div id="resultArea"></div>
 </div>
 <div id="admin" class="hide">
-<section><h2>教學老師後台</h2><p class="status">此 GitHub Pages 原型的紀錄儲存在該瀏覽器 localStorage；不同學員裝置不會自動同步。可匯出 CSV 彙整。</p></section>
+<section><h2>教學老師後台</h2><p class="status">教師後台直接讀取 Supabase 雲端考試紀錄；不同裝置登入相同教師帳號即可查看一致資料。學生端個人作答摘要仍為本機顯示。</p></section>
 <div class="panel"><button class="secondary" onclick="exportRecords()">匯出作答紀錄 CSV</button><div id="adminRecords" style="margin-top:16px">尚無作答紀錄。</div></div><p><button class="secondary" onclick="goHome()">返回首頁</button></p>
 </div>
 <div class="footer">Respiratory Care · PGY 24M · Three-stage Written Assessment</div>
@@ -131,6 +131,8 @@ const QUESTION_BANK = {"title":"RT PGY 三階段筆試","source":"RT_PGY三階�
 const stageNames={1:"基礎知識與病人安全",2:"臨床應用與呼吸器判讀",3:"進階重症與整合判斷"};
 const storageKey="rt_pgy_exam_records_v2";
 let activeStage=1,answers={},currentQuestions=[],learnerProfile=null,examStartedAt=null,currentAttemptId=null;
+// 教師後台專用雲端快取；不再以 localStorage 作為教師成績資料來源。
+let teacherRecordsCache=[];
 function records(){try{return JSON.parse(localStorage.getItem(storageKey)||"[]")}catch(e){return []}}
 function saveRecords(r){localStorage.setItem(storageKey,JSON.stringify(r))}
 function setView(id){["home","exam","admin"].forEach(x=>document.getElementById(x).classList.add("hide"));document.getElementById(id).classList.remove("hide")}
@@ -268,28 +270,109 @@ function markReviewDone(){let r=records(),idx=r.map((x,i)=>x.stage===activeStage
 function addMonths(dateStr,months){const d=new Date(dateStr+"T00:00:00"),day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+months);d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return d}
 function deadline(start,stage){let d=addMonths(start,stage===1?1:stage===2?12:24);d.setDate(d.getDate()-1);d.setHours(23,59,59,999);return d}
 function refreshStats(){const r=records();document.getElementById("attemptCount").textContent=r.filter(x=>x.submittedAt).length;document.getElementById("answeredCount").textContent=r.reduce((n,x)=>n+(x.answered||0),0);document.getElementById("passedStages").textContent=new Set(r.filter(x=>x.passed).map(x=>x.employeeCode+"-"+x.stage)).size}
-function showAdmin(){const all=records(),codes=[...new Set(all.map(x=>x.employeeCode).filter(Boolean))];if(!all.length){document.getElementById("adminRecords").innerHTML="尚無作答紀錄。";setView("admin");return}let out="<h3>三階段如期完成追蹤</h3><p>預設期限：Stage 1＝M01 結束；Stage 2＝M12 結束；Stage 3＝M24 結束。按提交時間判定。</p><div style='overflow:auto'><table><thead><tr><th>員工編碼</th><th>訓練起始日</th><th>Stage 1</th><th>Stage 2</th><th>Stage 3</th></tr></thead><tbody>";const now=new Date();codes.forEach(code=>{const lr=all.filter(x=>x.employeeCode===code),start=lr.find(x=>x.pgyStartDate)?.pgyStartDate||"";const cells=[1,2,3].map(st=>{if(!start)return"缺起始日";const due=deadline(start,st),passed=lr.filter(x=>x.stage===st&&x.passed&&x.submittedAt).sort((a,b)=>new Date(a.submittedAt)-new Date(b.submittedAt))[0];if(passed)return(new Date(passed.submittedAt)<=due?"如期通過":"逾期通過")+"<br><small>"+new Date(passed.submittedAt).toLocaleDateString()+"<br>期限 "+due.toLocaleDateString()+"</small>";return(now>due?"未通過／逾期":"尚未通過")+"<br><small>期限 "+due.toLocaleDateString()+"</small>"});out+=`<tr><td>${escapeHtml(code)}</td><td>${escapeHtml(start)}</td>${cells.map(c=>`<td>${c}</td>`).join("")}</tr>`});out+="</tbody></table></div><h3>考試明細</h3>";out+=all.slice().reverse().map((x,ri)=>{const recordIndex=all.length-1-ri;return `<div class="panel" style="margin:10px 0"><p><b>${escapeHtml(x.employeeCode)}</b>｜${escapeHtml(x.stageName)}｜第 ${all.filter(y=>y.employeeCode===x.employeeCode&&y.stage===x.stage&&y.submittedAt&&new Date(y.submittedAt)<=new Date(x.submittedAt)).length} 次｜開始 ${x.startedAt?new Date(x.startedAt).toLocaleString():"—"}｜交卷 ${x.submittedAt?new Date(x.submittedAt).toLocaleString():"—"}｜耗時 ${formatDuration(x.durationSeconds)}｜分數 ${x.score??"—"}｜${x.passed?"通過":"未通過"}｜錯題 ${x.wrong?.map(w=>w.number).join(",")||"無"}｜錯題檢討 ${x.reviewCompleted?"已完成":"未完成"}</p><button class="secondary" onclick="exportIndividualPaper(${recordIndex})">匯出這次個別試卷（HTML／可列印 PDF）</button></div>`}).join("");document.getElementById("adminRecords").innerHTML=out;setView("admin")}
+async function showAdmin(){
+  const area=document.getElementById("adminRecords");
+  setView("admin");
+  area.innerHTML='<p class="status">正在讀取 Supabase 雲端考試紀錄…</p>';
+  if(!supabaseClient){
+    area.innerHTML='<div class="notice">Supabase 尚未初始化。請重新整理頁面，確認登入狀態後再開啟教師後台。</div>';
+    return;
+  }
+  try{
+    const {data:sessionData,error:sessionError}=await supabaseClient.auth.getSession();
+    if(sessionError)throw sessionError;
+    if(!sessionData?.session){
+      area.innerHTML='<div class="notice">請先使用已授予教師或管理者權限的 Google 帳號登入。</div>';
+      return;
+    }
+    // teacher_get_exam_records 由資料庫端檢查 teacher/admin 權限。
+    const {data,error}=await supabaseClient.rpc('teacher_get_exam_records');
+    if(error)throw error;
+    const rows=Array.isArray(data)?data:(data?[data]:[]);
+    teacherRecordsCache=rows.map(row=>{
+      const responses=Array.isArray(row.responses)?row.responses:[];
+      const answersByNumber={};
+      responses.forEach(item=>{if(item.selected_option)answersByNumber[Number(item.question_number)]=item.selected_option;});
+      const wrong=responses.filter(item=>item.is_correct===false).map(item=>({number:Number(item.question_number),isCorrect:false}));
+      const startedAt=row.started_at||null,submittedAt=row.submitted_at||null;
+      const durationSeconds=startedAt&&submittedAt?Math.max(0,Math.round((new Date(submittedAt)-new Date(startedAt))/1000)):null;
+      const stage=Number(row.stage_number||0);
+      return {
+        employeeCode:String(row.trainee_code||row.personnel_code||row.trainee_id||''),
+        fullName:row.full_name||'',email:row.email||'',traineeId:row.trainee_id||'',
+        pgyStartDate:row.pgy_start_date||'',stage,stageName:row.stage_name||stageNames[stage]||('Stage '+stage),
+        attemptId:row.attempt_id||'',attemptNumber:Number(row.attempt_number||0),
+        startedAt,submittedAt,durationSeconds,
+        answered:Number(row.response_count||responses.length||0),total:20,
+        answers:answersByNumber,answerDetails:responses,wrong,
+        score:row.score==null?null:Number(row.score),passed:row.passed===true,
+        status:row.status|| (submittedAt?'submitted':'in_progress'),
+        reviewCompleted:null,reviewCompletedAt:null,source:'supabase'
+      };
+    });
+    renderTeacherRecords();
+  }catch(err){
+    const message=err?.message||String(err);
+    area.innerHTML='<div class="notice"><b>讀取雲端考試紀錄失敗</b><br>'+escapeHtml(message)+'<br><br>請確認目前 Google 帳號具有 teacher/admin 權限，以及 teacher_get_exam_records 函式已建立。此頁不會改讀本機 localStorage，以免不同裝置顯示不一致。</div>';
+  }
+}
+function renderTeacherRecords(){
+  const all=teacherRecordsCache,area=document.getElementById('adminRecords');
+  if(!all.length){area.innerHTML='<div class="notice">Supabase 已成功回應，目前沒有考試紀錄。</div>';return;}
+  const codes=[...new Set(all.map(x=>x.employeeCode).filter(Boolean))];
+  let out='<p class="status">資料來源：Supabase 雲端｜紀錄 '+all.length+' 筆｜學員 '+codes.length+' 位</p>';
+  out+='<h3>三階段如期完成追蹤</h3><p>期限：Stage 1＝M01 結束；Stage 2＝M12 結束；Stage 3＝M24 結束。依雲端交卷時間判定。若訓練起始日未由 RPC 回傳，該學員顯示「缺起始日」。</p>';
+  out+='<div style="overflow:auto"><table><thead><tr><th>員工編碼</th><th>學員</th><th>訓練起始日</th><th>Stage 1</th><th>Stage 2</th><th>Stage 3</th></tr></thead><tbody>';
+  const now=new Date();
+  codes.forEach(code=>{
+    const lr=all.filter(x=>x.employeeCode===code),start=lr.find(x=>x.pgyStartDate)?.pgyStartDate||'';
+    const cells=[1,2,3].map(st=>{
+      if(!start)return '缺起始日';
+      const due=deadline(start,st),passed=lr.filter(x=>x.stage===st&&x.passed&&x.submittedAt).sort((a,b)=>new Date(a.submittedAt)-new Date(b.submittedAt))[0];
+      if(passed)return (new Date(passed.submittedAt)<=due?'如期通過':'逾期通過')+'<br><small>'+new Date(passed.submittedAt).toLocaleDateString()+'<br>期限 '+due.toLocaleDateString()+'</small>';
+      return (now>due?'未通過／逾期':'尚未通過')+'<br><small>期限 '+due.toLocaleDateString()+'</small>';
+    });
+    const person=lr.find(x=>x.fullName)?.fullName||'—';
+    out+=`<tr><td>${escapeHtml(code)}</td><td>${escapeHtml(person)}</td><td>${escapeHtml(start||'—')}</td>${cells.map(c=>`<td>${c}</td>`).join('')}</tr>`;
+  });
+  out+='</tbody></table></div><h3>雲端考試明細</h3>';
+  out+=all.slice().reverse().map((x,ri)=>{
+    const recordIndex=all.length-1-ri;
+    const attemptLabel=x.attemptNumber?`Attempt #${x.attemptNumber}`:'Attempt —';
+    const wrongText=x.wrong.length?x.wrong.map(w=>w.number).join(','):'無';
+    const resultLabel=x.submittedAt?(x.passed?'通過':'未通過'):'尚未交卷';
+    const identity=x.fullName?`${escapeHtml(x.fullName)}（${escapeHtml(x.employeeCode)}）`:escapeHtml(x.employeeCode);
+    return `<div class="panel" style="margin:10px 0"><p><b>${identity}</b>｜${escapeHtml(x.email)}｜${escapeHtml(x.stageName)}｜${attemptLabel}｜開始 ${x.startedAt?new Date(x.startedAt).toLocaleString():'—'}｜交卷 ${x.submittedAt?new Date(x.submittedAt).toLocaleString():'尚未交卷'}｜耗時 ${formatDuration(x.durationSeconds)}｜答題 ${x.answered}/20｜分數 ${x.score??'—'}｜${resultLabel}｜錯題 ${wrongText}</p><p class="status">Attempt ID：${escapeHtml(x.attemptId)}｜錯題檢討完成狀態：目前 RPC 未提供此欄位</p><button class="secondary" onclick="exportIndividualPaper(${recordIndex})">匯出這次個別試卷（HTML／可列印 PDF）</button></div>`;
+  }).join('');
+  area.innerHTML=out;
+}
+
 function exportIndividualPaper(recordIndex){
-  const all=records(),r=all[recordIndex];
+  const all=teacherRecordsCache,r=all[recordIndex];
   if(!r){alert("找不到這筆作答紀錄");return;}
   const stage=QUESTION_BANK.stages.find(s=>s.stage===r.stage);
   if(!stage){alert("找不到該階段題目");return;}
   const detailMap=new Map((r.answerDetails||[]).map(x=>[Number(x.question_number),x]));
-  const wrongMap=new Map((r.wrong||[]).map(x=>[Number(x.number),x]));
   const paper=stage.questions.map(q=>{
     const chosen=r.answers?.[q.number]||"未作答";
     const selected=q.options.find(o=>o.key===chosen);
-    const detail=detailMap.get(q.number)||wrongMap.get(q.number)||null;
-    const correctKey=detail?.correct_option||detail?.correct||null;
-    const correct=correctKey?q.options.find(o=>o.key===correctKey):null;
-    const explanation=detail?.rationale||"";
-    return `<section class="q"><h3>第 ${q.number} 題</h3><p class="stem">${escapeHtml(q.stem)}</p><ol type="A">${q.options.map(o=>`<li>${escapeHtml(o.text)}</li>`).join("")}</ol><p><b>學員作答：</b>${escapeHtml(chosen)}｜${escapeHtml(selected?.text||"未作答")}</p>${correctKey?`<p><b>正確答案：</b>${escapeHtml(correctKey)}｜${escapeHtml(correct?.text||"")}</p>`:"<p>此筆舊紀錄沒有雲端標準答案明細。</p>"}${explanation?`<p><b>解題重點：</b>${escapeHtml(explanation)}</p>`:""}</section>`;
+    const detail=detailMap.get(q.number)||null;
+    const correctness=detail?(detail.is_correct===true?'答對':detail.is_correct===false?'答錯':'未判定'):'尚無作答資料';
+    return `<section class="q"><h3>第 ${q.number} 題</h3><p class="stem">${escapeHtml(q.stem)}</p><ol type="A">${q.options.map(o=>`<li>${escapeHtml(o.text)}</li>`).join("")}</ol><p><b>學員作答：</b>${escapeHtml(chosen)}｜${escapeHtml(selected?.text||"未作答")}｜${correctness}</p><p class="muted">教師查詢 RPC 僅回傳作答與正誤狀態；標準答案及解題重點不由此端點公開。</p></section>`;
   }).join("");
-  const doc=`<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>RT PGY個別試卷</title><style>body{font-family:Arial,"Noto Sans TC",sans-serif;color:#18343a;max-width:900px;margin:30px auto;padding:0 20px;line-height:1.65}h1{color:#0f766e}header{border-bottom:2px solid #0f766e;margin-bottom:24px;padding-bottom:14px}.meta{display:grid;grid-template-columns:1fr 1fr;gap:8px}.q{page-break-inside:avoid;border-bottom:1px solid #d7e8e5;padding:16px 0}.q h3{color:#0f766e;margin-bottom:5px}.stem{font-weight:600}button{padding:10px 18px;background:#0f766e;color:white;border:0;border-radius:6px;cursor:pointer}@media print{button{display:none}body{margin:0;max-width:none}.q{break-inside:avoid}}</style></head><body><button onclick="window.print()">列印／另存 PDF</button><header><h1>RT PGY 三階段個別試卷</h1><div class="meta"><div>學員代碼：${escapeHtml(r.employeeCode)}</div><div>訓練起始日：${escapeHtml(r.pgyStartDate||"—")}</div><div>測驗階段：${escapeHtml(r.stageName)}</div><div>本階段第 ${all.filter(y=>y.employeeCode===r.employeeCode&&y.stage===r.stage&&y.submittedAt&&new Date(y.submittedAt)<=new Date(r.submittedAt)).length} 次作答</div><div>分數：${escapeHtml(r.score??"—")}</div><div>結果：${r.passed?"通過":"未通過"}</div><div>開始：${escapeHtml(r.startedAt||"—")}</div><div>交卷：${escapeHtml(r.submittedAt||"—")}</div></div></header>${paper}</body></html>`;
+  const doc=`<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>RT PGY個別試卷</title><style>body{font-family:Arial,"Noto Sans TC",sans-serif;color:#18343a;max-width:900px;margin:30px auto;padding:0 20px;line-height:1.65}h1{color:#0f766e}header{border-bottom:2px solid #0f766e;margin-bottom:24px;padding-bottom:14px}.meta{display:grid;grid-template-columns:1fr 1fr;gap:8px}.q{page-break-inside:avoid;border-bottom:1px solid #d7e8e5;padding:16px 0}.q h3{color:#0f766e;margin-bottom:5px}.stem{font-weight:600}button{padding:10px 18px;background:#0f766e;color:white;border:0;border-radius:6px;cursor:pointer}@media print{button{display:none}body{margin:0;max-width:none}.q{break-inside:avoid}}</style></head><body><button onclick="window.print()">列印／另存 PDF</button><header><h1>RT PGY 三階段個別試卷</h1><div class="meta"><div>學員代碼：${escapeHtml(r.employeeCode)}</div><div>訓練起始日：${escapeHtml(r.pgyStartDate||"—")}</div><div>測驗階段：${escapeHtml(r.stageName)}</div><div>本階段第 ${escapeHtml(r.attemptNumber||"—")} 次作答</div><div>分數：${escapeHtml(r.score??"—")}</div><div>結果：${r.passed?"通過":"未通過"}</div><div>開始：${escapeHtml(r.startedAt||"—")}</div><div>交卷：${escapeHtml(r.submittedAt||"—")}</div></div></header>${paper}</body></html>`;
   const blob=new Blob([doc],{type:"text/html;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");
-  a.href=url;a.download=`RT_PGY_${r.employeeCode}_Stage${r.stage}_Attempt${recordIndex+1}_個別試卷.html`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  a.href=url;a.download=`RT_PGY_${r.employeeCode}_Stage${r.stage}_Attempt${r.attemptNumber||recordIndex+1}_個別試卷.html`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-function exportRecords(){const all=records(),rows=[["員工編碼","PGY起始日","階段","開始時間","提交時間","耗時秒","答題數","總題數","分數","通過","錯題題號","錯題檢討完成","檢討完成時間"]];all.forEach(x=>rows.push([x.employeeCode,x.pgyStartDate,x.stageName,x.startedAt,x.submittedAt,x.durationSeconds,x.answered,x.total,x.score,x.passed?"是":"否",(x.wrong||[]).map(w=>w.number).join(";"),x.reviewCompleted?"是":"否",x.reviewCompletedAt||""]));const csv="\ufeff"+rows.map(r=>r.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")).join("\r\n"),url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"})),a=document.createElement("a");a.href=url;a.download="RT_PGY_exam_records.csv";a.click();URL.revokeObjectURL(url)}
+function exportRecords(){
+  const all=teacherRecordsCache;
+  if(!all.length){alert('目前沒有可匯出的 Supabase 雲端考試紀錄。');return;}
+  const rows=[["員工編碼","學員姓名","Email","階段","Attempt ID","Attempt 次數","狀態","開始時間","提交時間","耗時秒","答題數","總題數","分數","通過","錯題題號"]];
+  all.forEach(x=>rows.push([x.employeeCode,x.fullName,x.email,x.stageName,x.attemptId,x.attemptNumber,x.submittedAt?(x.passed?"通過":"未通過"):"尚未交卷",x.startedAt,x.submittedAt,x.durationSeconds,x.answered,x.total,x.score,x.passed?"是":"否",x.wrong.map(w=>w.number).join(";")]));
+  const csv="\ufeff"+rows.map(r=>r.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")).join("\r\n");
+  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"})),a=document.createElement("a");
+  a.href=url;a.download="RT_PGY_Supabase_exam_records.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 function goHome(){setView("home");refreshStats()}
 loadProfile();refreshStats();restoreSupabaseAuthConfig();
 </script>
