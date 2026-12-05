@@ -360,9 +360,51 @@ function exportIndividualPaper(recordIndex){
     const correctness=detail?(detail.is_correct===true?'答對':detail.is_correct===false?'答錯':'未判定'):'尚無作答資料';
     return `<section class="q"><h3>第 ${q.number} 題</h3><p class="stem">${escapeHtml(q.stem)}</p><ol type="A">${q.options.map(o=>`<li>${escapeHtml(o.text)}</li>`).join("")}</ol><p><b>學員作答：</b>${escapeHtml(chosen)}｜${escapeHtml(selected?.text||"未作答")}｜${correctness}</p><p class="muted">教師查詢 RPC 僅回傳作答與正誤狀態；標準答案及解題重點不由此端點公開。</p></section>`;
   }).join("");
-  const doc=`<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>RT PGY個別試卷</title><style>body{font-family:Arial,"Noto Sans TC",sans-serif;color:#18343a;max-width:900px;margin:30px auto;padding:0 20px;line-height:1.65}h1{color:#0f766e}header{border-bottom:2px solid #0f766e;margin-bottom:24px;padding-bottom:14px}.meta{display:grid;grid-template-columns:1fr 1fr;gap:8px}.q{page-break-inside:avoid;border-bottom:1px solid #d7e8e5;padding:16px 0}.q h3{color:#0f766e;margin-bottom:5px}.stem{font-weight:600}button{padding:10px 18px;background:#0f766e;color:white;border:0;border-radius:6px;cursor:pointer}@media print{button{display:none}body{margin:0;max-width:none}.q{break-inside:avoid}}</style></head><body><button onclick="window.print()">列印／另存 PDF</button><header><h1>RT PGY 三階段個別試卷</h1><div class="meta"><div>學員代碼：${escapeHtml(r.employeeCode)}</div><div>訓練起始日：${escapeHtml(r.pgyStartDate||"—")}</div><div>測驗階段：${escapeHtml(r.stageName)}</div><div>本階段第 ${escapeHtml(r.attemptNumber||"—")} 次作答</div><div>分數：${escapeHtml(r.score??"—")}</div><div>結果：${r.passed?"通過":"未通過"}</div><div>開始：${escapeHtml(r.startedAt||"—")}</div><div>交卷：${escapeHtml(r.submittedAt||"—")}</div></div></header>${paper}</body></html>`;
-  const blob=new Blob([doc],{type:"text/html;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");
-  a.href=url;a.download=`RT_PGY_${r.employeeCode}_Stage${r.stage}_Attempt${r.attemptNumber||recordIndex+1}_個別試卷.html`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  const filename=`RT_PGY_${r.employeeCode}_Stage${r.stage}_Attempt${r.attemptNumber||recordIndex+1}_個別試卷.html`;
+  const doc=`<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>RT PGY個別試卷</title><style>
+  *{box-sizing:border-box}body{font-family:Arial,"Noto Sans TC",sans-serif;color:#18343a;max-width:900px;margin:20px auto;padding:0 16px 30px;line-height:1.65}
+  h1{color:#0f766e;font-size:24px}header{border-bottom:2px solid #0f766e;margin-bottom:24px;padding-bottom:14px}.meta{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .q{page-break-inside:avoid;break-inside:avoid;border-bottom:1px solid #d7e8e5;padding:16px 0}.q h3{color:#0f766e;margin-bottom:5px}.stem{font-weight:600}
+  .toolbar{position:sticky;top:0;background:#fff;padding:10px 0;display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid #d7e8e5;margin-bottom:16px}
+  button{padding:11px 14px;background:#0f766e;color:white;border:0;border-radius:8px;cursor:pointer;font-size:15px}
+  .hint{font-size:13px;color:#647b80;margin:8px 0 16px}
+  @media(max-width:600px){body{margin:8px auto;padding:0 12px 24px}.meta{grid-template-columns:1fr}.toolbar button{flex:1}}
+  @media print{.toolbar,.hint{display:none!important}body{margin:0;max-width:none;padding:0}.q{break-inside:avoid}}
+  </style></head><body>
+  <div class="toolbar"><button onclick="window.print()">列印／另存 PDF</button><button onclick="shareOrSaveHtml()">分享／儲存 HTML</button></div>
+  <p class="hint">手機操作：點「列印／另存 PDF」後，選擇「儲存為 PDF」或「列印」；若要保留 HTML，點「分享／儲存 HTML」。</p>
+  <header><h1>RT PGY 三階段個別試卷</h1><div class="meta"><div>學員代碼：${escapeHtml(r.employeeCode)}</div><div>訓練起始日：${escapeHtml(r.pgyStartDate||"—")}</div><div>測驗階段：${escapeHtml(r.stageName)}</div><div>本階段第 ${escapeHtml(r.attemptNumber||"—")} 次作答</div><div>分數：${escapeHtml(r.score??"—")}</div><div>結果：${r.passed?"通過":"未通過"}</div><div>開始：${escapeHtml(r.startedAt||"—")}</div><div>交卷：${escapeHtml(r.submittedAt||"—")}</div></div></header>${paper}
+  <script>
+  async function shareOrSaveHtml(){
+    const clone=document.documentElement.cloneNode(true);
+    const bar=clone.querySelector('.toolbar');if(bar)bar.remove();
+    const hint=clone.querySelector('.hint');if(hint)hint.remove();
+    const content='<!doctype html>\n'+clone.outerHTML;
+    const blob=new Blob([content],{type:'text/html;charset=utf-8'});
+    const file=new File([blob],${JSON.stringify(filename)},{type:'text/html'});
+    try{
+      if(navigator.share && navigator.canShare && navigator.canShare({files:[file]})){
+        await navigator.share({files:[file],title:'RT PGY 個別試卷'});
+        return;
+      }
+    }catch(e){if(e&&e.name==='AbortError')return;}
+    const url=URL.createObjectURL(blob),a=document.createElement('a');
+    a.href=url;a.download=${JSON.stringify(filename)};a.style.display='none';
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+    alert('若手機未自動下載，請使用瀏覽器的分享功能，選擇「儲存到檔案」或「下載」。');
+  }
+  <\/script></body></html>`;
+
+  // 由使用者點擊事件直接開啟新分頁，避免手機瀏覽器封鎖非同步 Blob 下載。
+  const preview=window.open('about:blank','_blank');
+  if(!preview){
+    alert('瀏覽器封鎖了新分頁。請允許此網站開啟彈出式視窗後，再按一次匯出。');
+    return;
+  }
+  preview.document.open();
+  preview.document.write(doc);
+  preview.document.close();
 }
 function exportRecords(){
   const all=teacherRecordsCache;
