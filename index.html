@@ -371,8 +371,8 @@ function exportIndividualPaper(recordIndex){
   @media(max-width:600px){body{margin:8px auto;padding:0 12px 24px}.meta{grid-template-columns:1fr}.toolbar button{flex:1}}
   @media print{.toolbar,.hint{display:none!important}body{margin:0;max-width:none;padding:0}.q{break-inside:avoid}}
   </style></head><body>
-  <div class="toolbar"><button type="button" id="printPaperBtn">列印／另存 PDF</button><button type="button" id="shareHtmlBtn">分享／儲存 HTML</button></div>
-  <p class="hint">手機操作：點「列印／另存 PDF」後，選擇「儲存為 PDF」或「列印」；若要保留 HTML，點「分享／儲存 HTML」。</p>
+  <div class="toolbar"><button type="button" id="printPaperBtn">另存 PDF</button></div>
+  <p class="hint">點選「另存 PDF」，在瀏覽器列印視窗中選擇「儲存為 PDF」。</p>
   <header><h1>RT PGY 三階段個別試卷</h1><div class="meta"><div>學員代碼：${escapeHtml(r.employeeCode)}</div><div>訓練起始日：${escapeHtml(r.pgyStartDate||"—")}</div><div>測驗階段：${escapeHtml(r.stageName)}</div><div>本階段第 ${escapeHtml(r.attemptNumber||"—")} 次作答</div><div>分數：${escapeHtml(r.score??"—")}</div><div>結果：${r.passed?"通過":"未通過"}</div><div>開始：${escapeHtml(r.startedAt||"—")}</div><div>交卷：${escapeHtml(r.submittedAt||"—")}</div></div></header>${paper}
   <script>
   function printPaper(){
@@ -383,27 +383,15 @@ function exportIndividualPaper(recordIndex){
       alert('目前瀏覽器不支援網頁直接列印。請開啟瀏覽器右上角選單，選擇「分享」或「列印」，再選「儲存為 PDF」。');
     }
   }
-  async function shareOrSaveHtml(){
-    const clone=document.documentElement.cloneNode(true);
-    const bar=clone.querySelector('.toolbar');if(bar)bar.remove();
-    const hint=clone.querySelector('.hint');if(hint)hint.remove();
-    const content='<!doctype html>'+clone.outerHTML;
-    const blob=new Blob([content],{type:'text/html;charset=utf-8'});
-    const file=new File([blob],${JSON.stringify(filename)},{type:'text/html'});
-    try{
-      if(navigator.share && navigator.canShare && navigator.canShare({files:[file]})){
-        await navigator.share({files:[file],title:'RT PGY 個別試卷'});
-        return;
-      }
-    }catch(e){if(e&&e.name==='AbortError')return;}
-    const url=URL.createObjectURL(blob),a=document.createElement('a');
-    a.href=url;a.download=${JSON.stringify(filename)};a.style.display='none';
-    document.body.appendChild(a);a.click();a.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),30000);
-    alert('若手機未自動下載，請使用瀏覽器的分享功能，選擇「儲存到檔案」或「下載」。');
+  function printPaper(){
+    if(typeof window.print==='function'){
+      window.focus();
+      window.print();
+    }else{
+      alert('目前瀏覽器不支援直接列印，請改用 Chrome 或 Edge 開啟本試卷，再選擇「列印」或「另存 PDF」。');
+    }
   }
   document.getElementById('printPaperBtn').addEventListener('click',printPaper);
-  document.getElementById('shareHtmlBtn').addEventListener('click',shareOrSaveHtml);
   <\/script></body></html>`;
 
   // 由使用者點擊事件直接開啟新分頁，避免手機瀏覽器封鎖非同步 Blob 下載。
