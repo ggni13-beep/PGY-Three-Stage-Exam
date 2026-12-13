@@ -266,7 +266,25 @@ async function submitExam(){
     if(submitButton){submitButton.disabled=false;submitButton.textContent='提交本階段';}
   }
 }
-function markReviewDone(){let r=records(),idx=r.map((x,i)=>x.stage===activeStage&&x.employeeCode===learnerProfile.employeeCode?i:-1).filter(i=>i>=0).pop();if(idx===undefined)return;r[idx].reviewCompleted=true;r[idx].reviewCompletedAt=new Date().toISOString();saveRecords(r);document.getElementById("resultArea").insertAdjacentHTML("beforeend",'<div class="notice">已完成錯題檢討，紀錄時間：'+new Date(r[idx].reviewCompletedAt).toLocaleString()+'</div>')}
+function markReviewDone(){
+  const r=records();
+  const idx=r.map((x,i)=>x.stage===activeStage&&x.employeeCode===learnerProfile.employeeCode?i:-1).filter(i=>i>=0).pop();
+  const area=document.getElementById("resultArea");
+  if(!area || document.getElementById("reviewDoneNotice"))return;
+
+  let noticeHtml="";
+  if(idx!==undefined){
+    r[idx].reviewCompleted=true;
+    r[idx].reviewCompletedAt=new Date().toISOString();
+    saveRecords(r);
+    noticeHtml='<div class="notice" id="reviewDoneNotice">已完成錯題檢討，紀錄時間：'+new Date(r[idx].reviewCompletedAt).toLocaleString()+'<p style="margin:12px 0 0"><button class="primary" type="button" onclick="goHome()">返回首頁</button></p></div>';
+  }else{
+    noticeHtml='<div class="notice" id="reviewDoneNotice">錯題檢討流程已結束，但未找到可更新的本機作答摘要紀錄。<p style="margin:12px 0 0"><button class="primary" type="button" onclick="goHome()">返回首頁</button></p></div>';
+  }
+  area.insertAdjacentHTML("beforeend",noticeHtml);
+  const reviewButton=area.querySelector('button[onclick="markReviewDone()"]');
+  if(reviewButton){reviewButton.disabled=true;reviewButton.textContent="已完成錯題檢討";}
+}
 function addMonths(dateStr,months){const d=new Date(dateStr+"T00:00:00"),day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+months);d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return d}
 function deadline(start,stage){let d=addMonths(start,stage===1?1:stage===2?12:24);d.setDate(d.getDate()-1);d.setHours(23,59,59,999);return d}
 function refreshStats(){const r=records();document.getElementById("attemptCount").textContent=r.filter(x=>x.submittedAt).length;document.getElementById("answeredCount").textContent=r.reduce((n,x)=>n+(x.answered||0),0);document.getElementById("passedStages").textContent=new Set(r.filter(x=>x.passed).map(x=>x.employeeCode+"-"+x.stage)).size}
@@ -371,7 +389,7 @@ function exportIndividualPaper(recordIndex){
   @media(max-width:600px){body{margin:8px auto;padding:0 12px 24px}.meta{grid-template-columns:1fr}.toolbar button{flex:1}}
   @media print{.toolbar,.hint{display:none!important}body{margin:0;max-width:none;padding:0}.q{break-inside:avoid}}
   </style></head><body>
-  <div class="toolbar"><button type="button" id="printPaperBtn">另存 PDF</button></div>
+  <div class="toolbar"><button type="button" id="printPaperBtn">另存 PDF</button><button type="button" id="returnHomeBtn">返回首頁</button></div>
   <p class="hint">點選「另存 PDF」，在瀏覽器列印視窗中選擇「儲存為 PDF」。</p>
   <header><h1>RT PGY 三階段個別試卷</h1><div class="meta"><div>學員代碼：${escapeHtml(r.employeeCode)}</div><div>訓練起始日：${escapeHtml(r.pgyStartDate||"—")}</div><div>測驗階段：${escapeHtml(r.stageName)}</div><div>本階段第 ${escapeHtml(r.attemptNumber||"—")} 次作答</div><div>分數：${escapeHtml(r.score??"—")}</div><div>結果：${r.passed?"通過":"未通過"}</div><div>開始：${escapeHtml(r.startedAt||"—")}</div><div>交卷：${escapeHtml(r.submittedAt||"—")}</div></div></header>${paper}
   <script>
@@ -392,6 +410,15 @@ function exportIndividualPaper(recordIndex){
     }
   }
   document.getElementById('printPaperBtn').addEventListener('click',printPaper);
+  document.getElementById('returnHomeBtn').addEventListener('click',function(){
+    if(window.opener&&!window.opener.closed){
+      window.opener.focus();
+      if(typeof window.opener.goHome==='function')window.opener.goHome();
+      window.close();
+    }else{
+      alert('原考試頁面已關閉，請重新開啟 PGY 考試首頁。');
+    }
+  });
   <\/script></body></html>`;
 
   // 由使用者點擊事件直接開啟新分頁，避免手機瀏覽器封鎖非同步 Blob 下載。
