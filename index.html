@@ -61,14 +61,8 @@ table{border-collapse:collapse;width:100%;min-width:780px}th,td{text-align:left;
 <div class="examActions"><button class="secondary" onclick="goHome()">返回首頁</button><button class="secondary" onclick="saveDraft()">暫存作答</button><button class="primary" onclick="submitExam()">提交本階段</button></div><div id="resultArea"></div>
 </div>
 <div id="admin" class="hide">
-<section><h2>測試結果後台</h2>
-<p class="status">PGY 學員僅能觀看自己的測試結果；Teacher 僅能觀看自己負責的學員成績；Admin 可觀看全部測試結果。實際資料範圍仍由 Supabase RLS／RPC 後端權限控管。</p>
-<div class="notice" id="resultRoleNotice" style="margin-bottom:14px">正在確認登入角色…</div>
-<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
-<button class="secondary" onclick="goBack()">回前一頁</button>
-<button class="secondary" onclick="goHome()">返回首頁</button>
-</div></section>
-<div class="panel"><button class="secondary" onclick="exportRecords()">匯出測試結果 CSV</button><div id="adminRecords" style="margin-top:16px">尚無作答紀錄。</div></div>
+<section><h2>測試結果後台</h2><p class="status">PGY 僅能查看本人紀錄；Teacher 僅能查看目前指導的 PGY；Admin 可查看全部紀錄。實際資料範圍由 Supabase RPC 依登入者身分限制。</p><p id="resultRoleStatus" class="notice">正在確認帳號角色…</p></section>
+<div class="panel"><button class="secondary" onclick="exportRecords()">匯出測試結果 CSV</button><div id="adminRecords" style="margin-top:16px">尚無作答紀錄。</div></div><p><button class="secondary" onclick="goHome()">回前一頁／返回首頁</button></p>
 </div>
 <div class="footer">Respiratory Care · PGY 24M · Three-stage Written Assessment</div>
 </main>
@@ -278,118 +272,72 @@ function deadline(start,stage){let d=addMonths(start,stage===1?1:stage===2?12:24
 function refreshStats(){const r=records();document.getElementById("attemptCount").textContent=r.filter(x=>x.submittedAt).length;document.getElementById("answeredCount").textContent=r.reduce((n,x)=>n+(x.answered||0),0);document.getElementById("passedStages").textContent=new Set(r.filter(x=>x.passed).map(x=>x.employeeCode+"-"+x.stage)).size}
 async function showAdmin(){
   const area=document.getElementById("adminRecords");
-  const roleNotice=document.getElementById("resultRoleNotice");
+  const roleStatus=document.getElementById("resultRoleStatus");
   setView("admin");
-  area.innerHTML='<p class="status">正在讀取測試結果…</p>';
+  area.innerHTML='<p class="status">正在確認角色並讀取雲端考試紀錄…</p>';
   if(!supabaseClient){
-    area.innerHTML='<div class="notice">Supabase 尚未初始化。請重新整理頁面，確認登入狀態後再開啟測試結果後台。</div>';
+    area.innerHTML='<div class="notice">Supabase 尚未初始化。請重新整理頁面，確認登入狀態後再開啟。</div>';
     return;
   }
   try{
     const {data:sessionData,error:sessionError}=await supabaseClient.auth.getSession();
     if(sessionError)throw sessionError;
-    const user=sessionData?.session?.user;
-    if(!user){
+    if(!sessionData?.session){
       area.innerHTML='<div class="notice">請先使用已登記的 Google 帳號登入。</div>';
+      if(roleStatus)roleStatus.textContent='尚未登入，無法查詢測試結果。';
       return;
     }
-    const {data:profile,error:profileError}=await supabaseClient
-      .from('profiles').select('role').eq('id',user.id).single();
-    if(profileError)throw new Error('無法確認使用者角色：'+profileError.message);
-    const role=String(profile?.role||'').toLowerCase();
-    if(roleNotice)roleNotice.textContent='目前登入角色：'+({student:'PGY 學員',teacher:'Teacher 導師',admin:'Admin 管理者'}[role]||'未識別角色');
-    if(role==='student'){
-      await loadStudentOwnResults(user.id);
+    // 先透過 SECURITY DEFINER RPC 取得角色；前端不直接讀取 profiles。
+    const {data:roleData,error:roleError}=await supabaseClient.rpc('get_my_role');
+    if(roleError)throw new Error('角色查詢 RPC get_my_role 失敗：'+roleError.message);
+    const role=String(Array.isArray(roleData)?roleData[0]:roleData||'').toLowerCase();
+    const roleLabels={student:'PGY 學員',pgy:'PGY 學員',teacher:'Teacher',admin:'Admin'};
+    if(!roleLabels[role]){
+      if(roleStatus)roleStatus.textContent='目前帳號尚未設定有效角色（回傳：'+(role||'空值')+'）。請管理者檢查 profiles.role 與 profile_id 綁定。';
+      area.innerHTML='<div class="notice">此帳號沒有可辨識的 PGY／Teacher／Admin 角色，暫不顯示任何測試紀錄。</div>';
       return;
     }
-    if(role==='teacher'){
-      // 目前既有 teacher_get_exam_records() 是教師／管理者共用端點，
-      // 尚未確認其結果已依 mentor_id 限縮，因此測試版不顯示未限縮的全院資料。
-      area.innerHTML='<div class="notice"><b>導師權限待後端完成範圍限制</b><br>目前既有 teacher_get_exam_records() 尚未確認會依 pgy_trainees.mentor_id 限制資料。為避免導師看到非負責學員的成績，本測試版暫不載入教師清單。待建立並驗證導師專屬的受限查詢 RPC 後，再開放顯示。</div>';
-      return;
-    }
-    if(role==='admin'){
-      const {data,error}=await supabaseClient.rpc('teacher_get_exam_records');
-      if(error)throw error;
-      const rows=Array.isArray(data)?data:(data?[data]:[]);
-      teacherRecordsCache=rows.map(row=>mapCloudRecord(row));
-      renderTeacherRecords();
-      return;
-    }
-    area.innerHTML='<div class="notice">此登入帳號尚未設定有效角色。請聯絡系統管理者確認 profiles.role。</div>';
-  }catch(err){
-    area.innerHTML='<div class="notice"><b>讀取測試結果失敗</b><br>'+escapeHtml(err?.message||String(err))+'</div>';
-  }
-}
-function mapCloudRecord(row){
-  const responses=Array.isArray(row.responses)?row.responses:[];
-  const answersByNumber={};
-  responses.forEach(item=>{if(item.selected_option)answersByNumber[Number(item.question_number)]=item.selected_option;});
-  const wrong=responses.filter(item=>item.is_correct===false).map(item=>({number:Number(item.question_number),isCorrect:false}));
-  const startedAt=row.started_at||null,submittedAt=row.submitted_at||null;
-  const durationSeconds=startedAt&&submittedAt?Math.max(0,Math.round((new Date(submittedAt)-new Date(startedAt))/1000)):null;
-  const stage=Number(row.stage_number||0);
-  return {
-    employeeCode:String(row.trainee_code||row.personnel_code||row.trainee_id||''),
-    fullName:row.full_name||'',email:row.email||'',traineeId:row.trainee_id||'',
-    pgyStartDate:row.pgy_start_date||'',stage,stageName:row.stage_name||stageNames[stage]||('Stage '+stage),
-    attemptId:row.attempt_id||row.id||'',attemptNumber:Number(row.attempt_number||0),
-    startedAt,submittedAt,durationSeconds,
-    answered:Number(row.response_count||responses.length||0),total:20,
-    answers:answersByNumber,answerDetails:responses,wrong,
-    score:row.score==null?null:Number(row.score),passed:row.passed===true,
-    status:row.status||(submittedAt?'submitted':'in_progress'),
-    reviewCompleted:null,reviewCompletedAt:null,source:'supabase'
-  };
-}
-async function loadStudentOwnResults(userId){
-  const area=document.getElementById('adminRecords');
-  // 學員只以登入者 auth.uid() 對應 pgy_trainees.profile_id，
-  // 不使用學員自行輸入的員工編碼作為授權依據。
-  const {data:trainee,error:traineeError}=await supabaseClient
-    .from('pgy_trainees').select('id,trainee_code,personnel_code,full_name,email,start_date')
-    .eq('profile_id',userId).maybeSingle();
-  if(traineeError)throw new Error('讀取本人學員資料失敗：'+traineeError.message);
-  if(!trainee){
-    area.innerHTML='<div class="notice">此 Google 帳號尚未與 PGY 學員資料綁定（pgy_trainees.profile_id）。請聯絡管理者完成帳號綁定。</div>';
-    return;
-  }
-  const {data:attempts,error:attemptError}=await supabaseClient
-    .from('exam_attempts')
-    .select('id,stage_id,attempt_number,status,started_at,submitted_at,score,passed')
-    .eq('trainee_id',trainee.id).order('started_at',{ascending:false});
-  if(attemptError)throw new Error('讀取本人考試紀錄遭 Supabase 拒絕或失敗：'+attemptError.message+'。請確認 exam_attempts 的 RLS 已允許學員讀取自己的紀錄。');
-  if(!attempts?.length){
-    area.innerHTML='<div class="notice">目前沒有本人已建立的考試紀錄。</div>';
-    return;
-  }
-  const ids=attempts.map(x=>x.id);
-  const {data:responses,error:responseError}=await supabaseClient
-    .from('exam_attempt_responses')
-    .select('attempt_id,question_number,selected_option,is_correct,points_awarded,created_at')
-    .in('attempt_id',ids);
-  if(responseError)throw new Error('讀取本人逐題作答失敗：'+responseError.message+'。請確認 exam_attempt_responses 的 RLS 已允許學員讀取本人紀錄。');
-  const stagesResult=await supabaseClient.from('exam_stages').select('id,stage_number,stage_name').in('id',[...new Set(attempts.map(x=>x.stage_id).filter(Boolean))]);
-  if(stagesResult.error)throw new Error('讀取考試階段名稱失敗：'+stagesResult.error.message);
-  const stageMap=new Map((stagesResult.data||[]).map(x=>[x.id,x]));
-  teacherRecordsCache=attempts.map(a=>{
-    const st=stageMap.get(a.stage_id)||{};
-    return mapCloudRecord({
-      attempt_id:a.id,trainee_id:trainee.id,trainee_code:trainee.trainee_code,
-      personnel_code:trainee.personnel_code,full_name:trainee.full_name,email:trainee.email,
-      pgy_start_date:trainee.start_date,stage_number:st.stage_number,stage_name:st.stage_name,
-      attempt_number:a.attempt_number,status:a.status,started_at:a.started_at,
-      submitted_at:a.submitted_at,score:a.score,passed:a.passed,
-      responses:(responses||[]).filter(x=>x.attempt_id===a.id)
+    if(roleStatus)roleStatus.textContent='目前登入角色：'+roleLabels[role]+'。資料範圍由資料庫端依角色限制。';
+    // 此 RPC 對 PGY、Teacher、Admin 套用不同資料範圍，避免前端自行篩選造成越權。
+    const {data,error}=await supabaseClient.rpc('get_my_exam_records');
+    if(error)throw new Error('讀取測試結果 RPC get_my_exam_records 失敗：'+error.message);
+    const rows=Array.isArray(data)?data:(data?[data]:[]);
+    teacherRecordsCache=rows.map(row=>{
+      const responses=Array.isArray(row.responses)?row.responses:[];
+      const answersByNumber={};
+      responses.forEach(item=>{if(item.selected_option)answersByNumber[Number(item.question_number)]=item.selected_option;});
+      const wrong=responses.filter(item=>item.is_correct===false).map(item=>({number:Number(item.question_number),isCorrect:false}));
+      const startedAt=row.started_at||null,submittedAt=row.submitted_at||null;
+      const durationSeconds=startedAt&&submittedAt?Math.max(0,Math.round((new Date(submittedAt)-new Date(startedAt))/1000)):null;
+      const stage=Number(row.stage_number||0);
+      return {
+        employeeCode:String(row.trainee_code||row.personnel_code||row.trainee_id||''),
+        fullName:row.full_name||'',email:row.email||'',traineeId:row.trainee_id||'',
+        pgyStartDate:row.pgy_start_date||'',stage,stageName:row.stage_name||stageNames[stage]||('Stage '+stage),
+        attemptId:row.attempt_id||'',attemptNumber:Number(row.attempt_number||0),
+        startedAt,submittedAt,durationSeconds,
+        answered:Number(row.response_count||responses.length||0),total:20,
+        answers:answersByNumber,answerDetails:responses,wrong,
+        score:row.score==null?null:Number(row.score),passed:row.passed===true,
+        status:row.status|| (submittedAt?'submitted':'in_progress'),
+        reviewCompleted:null,reviewCompletedAt:null,source:'supabase'
+      };
     });
-  });
-  renderTeacherRecords();
+    renderTeacherRecords();
+    if(role==='teacher' && rows.length===0){
+      area.insertAdjacentHTML('afterbegin','<div class="notice">目前沒有查到指導學員的考試紀錄。請確認 pgy_mentors 已建立教師資料、pgy_mentors.profile_id 已綁定 Teacher 的 Auth UUID，且 pgy_trainees.mentor_id 已指派該教師。</div>');
+    }
+  }catch(err){
+    const message=err?.message||String(err);
+    area.innerHTML='<div class="notice"><b>讀取測試結果失敗</b><br>'+escapeHtml(message)+'<br><br>請確認 get_my_role 與 get_my_exam_records 兩個 RPC 已建立，並已授權 authenticated 執行。此頁不會直接查詢 profiles，也不會改讀 localStorage。</div>';
+    if(roleStatus)roleStatus.textContent='角色／資料查詢失敗。';
+  }
 }
 function renderTeacherRecords(){
   const all=teacherRecordsCache,area=document.getElementById('adminRecords');
   if(!all.length){area.innerHTML='<div class="notice">Supabase 已成功回應，目前沒有考試紀錄。</div>';return;}
   const codes=[...new Set(all.map(x=>x.employeeCode).filter(Boolean))];
-  let out='<p class="status">資料來源：Supabase 雲端｜目前可檢視紀錄 '+all.length+' 筆｜學員 '+codes.length+' 位</p>';
+  let out='<p class="status">資料來源：Supabase 雲端｜紀錄 '+all.length+' 筆｜學員 '+codes.length+' 位</p>';
   out+='<h3>三階段如期完成追蹤</h3><p>期限：Stage 1＝M01 結束；Stage 2＝M12 結束；Stage 3＝M24 結束。依雲端交卷時間判定。若訓練起始日未由 RPC 回傳，該學員顯示「缺起始日」。</p>';
   out+='<div style="overflow:auto"><table><thead><tr><th>員工編碼</th><th>學員</th><th>訓練起始日</th><th>Stage 1</th><th>Stage 2</th><th>Stage 3</th></tr></thead><tbody>';
   const now=new Date();
@@ -482,7 +430,6 @@ function exportRecords(){
   const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"})),a=document.createElement("a");
   a.href=url;a.download="RT_PGY_Supabase_exam_records.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-function goBack(){if(window.history.length>1){window.history.back()}else{goHome()}}
 function goHome(){setView("home");refreshStats()}
 loadProfile();refreshStats();restoreSupabaseAuthConfig();
 </script>
