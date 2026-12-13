@@ -27,7 +27,7 @@ table{border-collapse:collapse;width:100%;min-width:780px}th,td{text-align:left;
 <body>
 <header><small>RESPIRATORY CARE · PGY EDUCATION</small><h1>RT PGY 三階段線上筆試</h1><p>分階段評量｜重複考試｜錯題檢討｜教學歷程追蹤</p></header>
 <main>
-<div class="top"><span class="badge">PGY 24M · Exam Portal</span><button class="secondary" onclick="showAdmin()">測試結果後台</button></div>
+<div class="top"><span class="badge">PGY 24M · Exam Portal</span><button class="secondary" onclick="showAdmin()">教學老師後台</button></div>
 <div id="home">
 <section class="panel" style="margin-bottom:20px;border-color:#b8dcd5">
 <h2 style="margin-top:0">帳號登入｜Supabase Auth</h2>
@@ -61,8 +61,8 @@ table{border-collapse:collapse;width:100%;min-width:780px}th,td{text-align:left;
 <div class="examActions"><button class="secondary" onclick="goHome()">返回首頁</button><button class="secondary" onclick="saveDraft()">暫存作答</button><button class="primary" onclick="submitExam()">提交本階段</button></div><div id="resultArea"></div>
 </div>
 <div id="admin" class="hide">
-<section><h2>測試結果後台</h2><p class="status">PGY 僅能查看本人紀錄；Teacher 僅能查看目前指導的 PGY；Admin 可查看全部紀錄。實際資料範圍由 Supabase RPC 依登入者身分限制。</p><p id="resultRoleStatus" class="notice">正在確認帳號角色…</p></section>
-<div class="panel"><button class="secondary" onclick="exportRecords()">匯出測試結果 CSV</button><div id="adminRecords" style="margin-top:16px">尚無作答紀錄。</div></div><p><button class="secondary" onclick="goHome()">回前一頁／返回首頁</button></p>
+<section><h2>教學老師後台</h2><p class="status">教師後台直接讀取 Supabase 雲端考試紀錄；不同裝置登入相同教師帳號即可查看一致資料。學生端個人作答摘要仍為本機顯示。</p></section>
+<div class="panel"><button class="secondary" onclick="exportRecords()">匯出作答紀錄 CSV</button><div id="adminRecords" style="margin-top:16px">尚無作答紀錄。</div></div><p><button class="secondary" onclick="goHome()">返回首頁</button></p>
 </div>
 <div class="footer">Respiratory Care · PGY 24M · Three-stage Written Assessment</div>
 </main>
@@ -272,35 +272,22 @@ function deadline(start,stage){let d=addMonths(start,stage===1?1:stage===2?12:24
 function refreshStats(){const r=records();document.getElementById("attemptCount").textContent=r.filter(x=>x.submittedAt).length;document.getElementById("answeredCount").textContent=r.reduce((n,x)=>n+(x.answered||0),0);document.getElementById("passedStages").textContent=new Set(r.filter(x=>x.passed).map(x=>x.employeeCode+"-"+x.stage)).size}
 async function showAdmin(){
   const area=document.getElementById("adminRecords");
-  const roleStatus=document.getElementById("resultRoleStatus");
   setView("admin");
-  area.innerHTML='<p class="status">正在確認角色並讀取雲端考試紀錄…</p>';
+  area.innerHTML='<p class="status">正在讀取 Supabase 雲端考試紀錄…</p>';
   if(!supabaseClient){
-    area.innerHTML='<div class="notice">Supabase 尚未初始化。請重新整理頁面，確認登入狀態後再開啟。</div>';
+    area.innerHTML='<div class="notice">Supabase 尚未初始化。請重新整理頁面，確認登入狀態後再開啟教師後台。</div>';
     return;
   }
   try{
     const {data:sessionData,error:sessionError}=await supabaseClient.auth.getSession();
     if(sessionError)throw sessionError;
     if(!sessionData?.session){
-      area.innerHTML='<div class="notice">請先使用已登記的 Google 帳號登入。</div>';
-      if(roleStatus)roleStatus.textContent='尚未登入，無法查詢測試結果。';
+      area.innerHTML='<div class="notice">請先使用已授予教師或管理者權限的 Google 帳號登入。</div>';
       return;
     }
-    // 先透過 SECURITY DEFINER RPC 取得角色；前端不直接讀取 profiles。
-    const {data:roleData,error:roleError}=await supabaseClient.rpc('get_my_role');
-    if(roleError)throw new Error('角色查詢 RPC get_my_role 失敗：'+roleError.message);
-    const role=String(Array.isArray(roleData)?roleData[0]:roleData||'').toLowerCase();
-    const roleLabels={student:'PGY 學員',pgy:'PGY 學員',teacher:'Teacher',admin:'Admin'};
-    if(!roleLabels[role]){
-      if(roleStatus)roleStatus.textContent='目前帳號尚未設定有效角色（回傳：'+(role||'空值')+'）。請管理者檢查 profiles.role 與 profile_id 綁定。';
-      area.innerHTML='<div class="notice">此帳號沒有可辨識的 PGY／Teacher／Admin 角色，暫不顯示任何測試紀錄。</div>';
-      return;
-    }
-    if(roleStatus)roleStatus.textContent='目前登入角色：'+roleLabels[role]+'。資料範圍由資料庫端依角色限制。';
-    // 此 RPC 對 PGY、Teacher、Admin 套用不同資料範圍，避免前端自行篩選造成越權。
-    const {data,error}=await supabaseClient.rpc('get_my_exam_records');
-    if(error)throw new Error('讀取測試結果 RPC get_my_exam_records 失敗：'+error.message);
+    // teacher_get_exam_records 由資料庫端檢查 teacher/admin 權限。
+    const {data,error}=await supabaseClient.rpc('teacher_get_exam_records');
+    if(error)throw error;
     const rows=Array.isArray(data)?data:(data?[data]:[]);
     teacherRecordsCache=rows.map(row=>{
       const responses=Array.isArray(row.responses)?row.responses:[];
@@ -324,13 +311,9 @@ async function showAdmin(){
       };
     });
     renderTeacherRecords();
-    if(role==='teacher' && rows.length===0){
-      area.insertAdjacentHTML('afterbegin','<div class="notice">目前沒有查到指導學員的考試紀錄。請確認 pgy_mentors 已建立教師資料、pgy_mentors.profile_id 已綁定 Teacher 的 Auth UUID，且 pgy_trainees.mentor_id 已指派該教師。</div>');
-    }
   }catch(err){
     const message=err?.message||String(err);
-    area.innerHTML='<div class="notice"><b>讀取測試結果失敗</b><br>'+escapeHtml(message)+'<br><br>請確認 get_my_role 與 get_my_exam_records 兩個 RPC 已建立，並已授權 authenticated 執行。此頁不會直接查詢 profiles，也不會改讀 localStorage。</div>';
-    if(roleStatus)roleStatus.textContent='角色／資料查詢失敗。';
+    area.innerHTML='<div class="notice"><b>讀取雲端考試紀錄失敗</b><br>'+escapeHtml(message)+'<br><br>請確認目前 Google 帳號具有 teacher/admin 權限，以及 teacher_get_exam_records 函式已建立。此頁不會改讀本機 localStorage，以免不同裝置顯示不一致。</div>';
   }
 }
 function renderTeacherRecords(){
